@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>블록 쌓기</title>
+<style>
+  :root {
+    --bg: #e9e4d8; --ink: #26332f; --muted: #5f6b64;
+    --board: #1d2b28; --line: #c9c2b1; --accent: #b8452c;
+    --board-h: min(calc(100dvh - 48px), 720px);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100dvh; display: grid; place-items: center;
+    background: var(--bg); color: var(--ink);
+    font-family: "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+  }
+  main { display: flex; gap: 32px; align-items: stretch; }
+  .stage { position: relative; height: var(--board-h); aspect-ratio: 1 / 2; }
+  #board { display: block; width: 100%; height: 100%; background: var(--board); border-radius: 6px; }
+  aside { width: 190px; display: flex; flex-direction: column; }
+  h1 { margin: 0 0 24px; font-size: 24px; }
+  dl { margin: 0; }
+  dt { font-size: 14px; color: var(--muted); }
+  dd { margin: 0 0 14px; font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #score { font-size: 42px; line-height: 1.15; color: var(--accent); }
+  .next span { font-size: 14px; color: var(--muted); }
+  #next { display: block; width: 112px; height: 72px; margin-top: 4px; }
+  .keys { margin: auto 0 0; padding: 14px 0 0; border-top: 1px solid var(--line); list-style: none; font-size: 14px; line-height: 1.9; }
+  .keys li { display: flex; justify-content: space-between; }
+  .keys b { font-weight: 600; }
+  button { font: inherit; color: inherit; cursor: pointer; touch-action: manipulation; }
+  button:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  #overlay {
+    position: absolute; inset: 0; border-radius: 6px; padding: 20px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    background: rgba(20, 31, 28, .84); color: #f6f1e4; text-align: center;
+  }
+  #overlay[hidden] { display: none; }
+  #overlay strong { font-size: 28px; }
+  #overlay p { margin: 0 0 10px; line-height: 1.5; }
+  #startBtn { border: 0; border-radius: 6px; padding: 12px 28px; background: #f0b84a; color: #26332f; font-weight: 700; }
+  .pad { display: none; }
+
+  @media (max-width: 640px), (pointer: coarse) {
+    :root { --board-h: min(calc(100dvh - 196px), calc((100vw - 32px) * 2)); }
+    body { place-items: start center; padding: 10px 0; }
+    main { flex-direction: column; gap: 10px; align-items: center; }
+    aside { order: -1; width: min(calc(100vw - 32px), 420px); flex-direction: row; align-items: center; justify-content: space-between; height: 58px; }
+    h1, .keys { display: none; }
+    dl { display: flex; gap: 20px; }
+    dt { font-size: 13px; }
+    dd, #score { margin: 0; font-size: 21px; line-height: 1.3; }
+    .next { display: flex; align-items: center; }
+    .next span { display: none; }
+    #next { width: 70px; height: 45px; margin: 0; }
+    .pad { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; width: min(calc(100vw - 24px), 440px); }
+    .pad button {
+      height: 64px; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: #f7f3ea;
+      font-size: 15px; font-weight: 600; user-select: none; -webkit-user-select: none;
+    }
+    .pad button:active { background: #dcd4c1; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <div class="stage">
+    <canvas id="board" aria-label="블록 게임판"></canvas>
+    <div id="overlay">
+      <strong id="msgTitle">블록 쌓기</strong>
+      <p id="msgText">가로 한 줄을 채우면 지워져요.</p>
+      <button id="startBtn">시작하기</button>
+    </div>
+  </div>
+  <aside>
+    <h1>블록 쌓기</h1>
+    <dl>
+      <div><dt>점수</dt><dd id="score">0</dd></div>
+      <div><dt>최고</dt><dd id="best">0</dd></div>
+      <div><dt>줄</dt><dd id="lines">0</dd></div>
+      <div><dt>레벨</dt><dd id="level">1</dd></div>
+    </dl>
+    <div class="next"><span>다음 블록</span><canvas id="next" aria-label="다음 블록"></canvas></div>
+    <ul class="keys">
+      <li><b>← →</b>이동</li>
+      <li><b>↑</b>돌리기</li>
+      <li><b>↓</b>빨리 내리기</li>
+      <li><b>스페이스</b>바로 떨어뜨리기</li>
+      <li><b>P</b>일시정지</li>
+    </ul>
+  </aside>
+  <div class="pad">
+    <button data-act="left" aria-label="왼쪽">←</button>
+    <button data-act="right" aria-label="오른쪽">→</button>
+    <button data-act="rotate">회전</button>
+    <button data-act="down" aria-label="아래로">↓</button>
+    <button data-act="drop">낙하</button>
+    <button data-act="pause">멈춤</button>
+  </div>
+</main>
+
+<script>
+const COLS = 10, ROWS = 20;
+const SHAPES = [
+  [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  [[1,1],[1,1]],
+  [[0,1,0],[1,1,1],[0,0,0]],
+  [[0,1,1],[1,1,0],[0,0,0]],
+  [[1,1,0],[0,1,1],[0,0,0]],
+  [[1,0,0],[1,1,1],[0,0,0]],
+  [[0,0,1],[1,1,1],[0,0,0]]
+];
+const COLORS = ['#e8795a', '#8fb8a8', '#f0b84a', '#c98fb0', '#7fa3d1', '#e6dcc0', '#a9b84f'];
+const LINE_SCORES = [0, 100, 300, 500, 800];
+const CLEAR_MS = 200;
+
+const $ = id => document.getElementById(id);
+const canvas = $('board'), ctx = canvas.getContext('2d');
+const nextCanvas = $('next'), nctx = nextCanvas.getContext('2d');
+
+let grid, piece, nextType, bag = [], score = 0, lines = 0, level = 1;
+let state = 'ready';            // ready | playing | paused | over
+let clearing = [], clearTime = 0, fallTime = 0, last = 0;
+let best = 0;
+try { best = Number(localStorage.getItem('blockGameBest')) || 0; } catch (e) {}
+
+const emptyRow = () => Array(COLS).fill(null);
+
+// 7종류를 한 번씩 섞어서 꺼내므로 같은 블록만 계속 나오지 않는다
+function draw7() {
+  if (!bag.length) {
+    bag = SHAPES.map((_, i) => i);
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+  }
+  return bag.pop();
+}
+
+function collides(shape, px, py) {
+  return shape.some((row, y) => row.some((v, x) => {
+    if (!v) return false;
+    const gx = px + x, gy = py + y;
+    return gx < 0 || gx >= COLS || gy >= ROWS || (gy >= 0 && grid[gy][gx] !== null);
+  }));
+}
+
+function spawn() {
+  const type = nextType;
+  nextType = draw7();
+  const shape = SHAPES[type];
+  piece = { type, shape, x: Math.floor((COLS - shape.length) / 2), y: type === 0 ? -1 : 0 };
+  fallTime = 0;
+  if (collides(shape, piece.x, piece.y)) endGame();
+}
+
+function start() {
+  grid = Array.from({ length: ROWS }, emptyRow);
+  bag = []; score = lines = 0; level = 1; clearing = [];
+  nextType = draw7();
+  state = 'playing';
+  $('overlay').hidden = true;
+  spawn();
+  updateStats();
+}
+
+function endGame() {
+  state = 'over';
+  showOverlay('게임 끝', score.toLocaleString() + '점, ' + lines + '줄을 지웠어요.', '다시 하기');
+}
+
+function showOverlay(title, text, button) {
+  $('msgTitle').textContent = title;
+  $('msgText').textContent = text;
+  $('startBtn').textContent = button;
+  $('overlay').hidden = false;
+}
+
+function pause() {
+  if (state !== 'playing') return;
+  state = 'paused';
+  showOverlay('일시정지', 'P 키나 아래 버튼으로 이어서 할 수 있어요.', '계속하기');
+}
+
+function mainButton() {
+  if (state === 'paused') { state = 'playing'; $('overlay').hidden = true; }
+  else if (state !== 'playing') start();
+}
+
+function updateStats() {
+  if (score > best) {
+    best = score;
+    try { localStorage.setItem('blockGameBest', best); } catch (e) {}
+  }
+  $('score').textContent = score.toLocaleString();
+  $('best').textContent = best.toLocaleString();
+  $('lines').textContent = lines;
+  $('level').textContent = level;
+}
+
+function move(dx) {
+  if (!collides(piece.shape, piece.x + dx, piece.y)) piece.x += dx;
+}
+
+function rotate() {
+  const s = piece.shape, n = s.length;
+  const turned = s.map((_, y) => s.map((_, x) => s[n - 1 - x][y]));
+  // 벽이나 다른 블록에 걸리면 옆이나 위로 조금 밀어서 돌린다
+  for (const [dx, dy] of [[0,0],[-1,0],[1,0],[-2,0],[2,0],[0,-1]]) {
+    if (!collides(turned, piece.x + dx, piece.y + dy)) {
+      piece.shape = turned; piece.x += dx; piece.y += dy;
+      return;
+    }
+  }
+}
+
+function stepDown() {
+  fallTime = 0;
+  if (!collides(piece.shape, piece.x, piece.y + 1)) { piece.y++; return true; }
+  lock();
+  return false;
+}
+
+function landingY() {
+  let y = piece.y;
+  while (!collides(piece.shape, piece.x, y + 1)) y++;
+  return y;
+}
+
+function lock() {
+  let above = false;
+  piece.shape.forEach((row, y) => row.forEach((v, x) => {
+    if (!v) return;
+    if (piece.y + y < 0) above = true;
+    else grid[piece.y + y][piece.x + x] = piece.type;
+  }));
+  piece = null;
+  clearing = grid.map((r, i) => r.every(c => c !== null) ? i : -1).filter(i => i >= 0);
+  if (clearing.length) clearTime = CLEAR_MS;
+  else if (above) endGame();
+  else spawn();
+}
+
+function finishClear() {
+  const n = clearing.length;
+  grid = grid.filter((_, i) => !clearing.includes(i));
+  while (grid.length < ROWS) grid.unshift(emptyRow());
+  clearing = [];
+  score += LINE_SCORES[n] * level;
+  lines += n;
+  level = Math.floor(lines / 10) + 1;
+  spawn();
+  updateStats();
+}
+
+function act(name) {
+  if (name === 'pause') return state === 'paused' ? mainButton() : pause();
+  if (state !== 'playing' || !piece) return;
+  if (name === 'left') move(-1);
+  else if (name === 'right') move(1);
+  else if (name === 'rotate') rotate();
+  else if (name === 'down') { if (stepDown()) { score += 1; updateStats(); } }
+  else if (name === 'drop') {
+    const y = landingY();
+    score += (y - piece.y) * 2;
+    piece.y = y;
+    updateStats();
+    lock();
+  }
+}
+
+function cell(c, x, y, size, color) {
+  const gap = Math.max(1, size * 0.04);
+  c.fillStyle = color;
+  c.fillRect(x + gap, y + gap, size - gap * 2, size - gap * 2);
+  c.fillStyle = 'rgba(0,0,0,.16)';
+  c.fillRect(x + gap, y + size * 0.8, size - gap * 2, size * 0.2 - gap);
+}
+
+function fit(cv) {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  const w = Math.round(r.width * d), h = Math.round(r.height * d);
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+}
+
+function render() {
+  fit(canvas); fit(nextCanvas);
+  const s = canvas.width / COLS;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = 'rgba(255,255,255,.06)';
+  for (let x = 1; x < COLS; x++) ctx.fillRect(Math.round(x * s), 0, 1, canvas.height);
+  for (let y = 1; y < ROWS; y++) ctx.fillRect(0, Math.round(y * s), canvas.width, 1);
+
+  if (grid) grid.forEach((row, y) => row.forEach((t, x) => {
+    if (t !== null) cell(ctx, x * s, y * s, s, COLORS[t]);
+  }));
+  if (clearing.length) {
+    ctx.fillStyle = 'rgba(255,250,235,' + (1 - Math.max(0, clearTime) / CLEAR_MS) + ')';
+    clearing.forEach(y => ctx.fillRect(0, y * s, canvas.width, s));
+  }
+  if (piece) {
+    const gy = landingY();
+    ctx.lineWidth = Math.max(1, s * 0.06);
+    ctx.strokeStyle = COLORS[piece.type];
+    piece.shape.forEach((row, y) => row.forEach((v, x) => {
+      if (!v) return;
+      ctx.globalAlpha = 0.5;
+      ctx.strokeRect((piece.x + x) * s + s * 0.1, (gy + y) * s + s * 0.1, s * 0.8, s * 0.8);
+      ctx.globalAlpha = 1;
+    }));
+    piece.shape.forEach((row, y) => row.forEach((v, x) => {
+      if (v) cell(ctx, (piece.x + x) * s, (piece.y + y) * s, s, COLORS[piece.type]);
+    }));
+  }
+
+  nctx.clearRect(0, 0, nextCanvas.width, nextCanvas.height);
+  if (nextType !== undefined) {
+    const rows = SHAPES[nextType].filter(r => r.some(Boolean));
+    const n = Math.min(nextCanvas.width / 4, nextCanvas.height / 2.5);
+    const oy = (nextCanvas.height - rows.length * n) / 2;
+    rows.forEach((r, y) => r.forEach((v, x) => { if (v) cell(nctx, x * n, oy + y * n, n, COLORS[nextType]); }));
+  }
+}
+
+function loop(now) {
+  const dt = Math.min(now - last, 100);
+  last = now;
+  if (state === 'playing') {
+    if (clearing.length) {
+      clearTime -= dt;
+      if (clearTime <= 0) finishClear();
+    } else {
+      fallTime += dt;
+      if (fallTime >= Math.max(80, 800 * Math.pow(0.85, level - 1))) stepDown();
+    }
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'rotate', ArrowDown: 'down', Space: 'drop', KeyP: 'pause' };
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const name = KEYS[e.code];
+  if (state !== 'playing' && (e.code === 'Enter' || e.code === 'Space')) {
+    e.preventDefault();
+    if (!e.repeat) mainButton();
+    return;
+  }
+  if (!name) return;
+  e.preventDefault();
+  if (e.repeat && (name === 'rotate' || name === 'drop' || name === 'pause')) return;
+  act(name);
+});
+
+$('startBtn').addEventListener('click', e => { e.currentTarget.blur(); mainButton(); });
+
+// 터치 버튼: 이동과 내리기는 누르고 있으면 반복된다
+let holdTimer;
+const release = () => clearTimeout(holdTimer);
+document.querySelectorAll('.pad button').forEach(b => {
+  const name = b.dataset.act;
+  b.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    release();
+    act(name);
+    if (['left', 'right', 'down'].includes(name)) {
+      const again = () => { act(name); holdTimer = setTimeout(again, 60); };
+      holdTimer = setTimeout(again, 220);
+    }
+  });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+['pointerup', 'pointercancel', 'blur'].forEach(t => window.addEventListener(t, release));
+document.addEventListener('visibilitychange', () => { if (document.hidden) { release(); pause(); } });
+
+updateStats();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
